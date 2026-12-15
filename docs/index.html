@@ -92,6 +92,12 @@
   a.thumb:hover{border-color:var(--accent)}
   .thumb img{width:100%;height:100%;object-fit:contain;display:block}
   .thumb svg{width:26px;height:26px;color:var(--ink3);opacity:.55}
+  /* 滑鼠移到小圖上：旁邊跳出完整大圖（同一個圖片檔，已經下載過，不會多抓） */
+  #imgPop{position:fixed;z-index:50;pointer-events:none;background:var(--card);
+    border:1px solid var(--line);border-radius:10px;padding:6px;
+    box-shadow:0 10px 30px rgba(0,0,0,.22)}
+  #imgPop img{display:block;max-width:min(380px,60vw);max-height:min(520px,80vh);border-radius:6px}
+  #imgPop .src{font-size:11.5px;color:var(--ink3);text-align:center;margin-top:4px}
   td.num{text-align:right;font-variant-numeric:tabular-nums}
   .twd{color:var(--ink3);font-size:11.5px;display:block}
   a{color:var(--accent);text-decoration:none}
@@ -197,6 +203,8 @@
   <span id="adminEntry" class="adminlink" title="管理者設定">·</span>
 </footer>
 </div>
+
+<div id="imgPop" hidden><img alt="" referrerpolicy="no-referrer"><div class="src"></div></div>
 
 <dialog id="dlg">
   <h3>連線設定</h3>
@@ -426,6 +434,38 @@ function thumbHtml(r) {
     + ` title="圖片來源：${escapeHtml(siteName(im.site))}">`
     + `<img src="${escapeHtml(im.src)}" alt="" loading="lazy" decoding="async"`
     + ` referrerpolicy="no-referrer" onerror="thumbFail(this)"></a>`;
+}
+
+/* 大圖預覽：只在有滑鼠的裝置上啟用（手機沒有「移上去」，點小圖照舊開商品頁） */
+if (matchMedia("(hover: hover)").matches) {
+  const pop = $("imgPop"), popImg = pop.querySelector("img"), popSrc = pop.querySelector(".src");
+  let cur = null, lastEv = null;
+  const place = (e) => {
+    lastEv = e;
+    const gap = 16, w = pop.offsetWidth, h = pop.offsetHeight;
+    let x = e.clientX + gap, y = e.clientY - h / 2;
+    if (x + w > innerWidth - 8) x = e.clientX - gap - w;          // 右邊放不下就放左邊
+    y = Math.max(8, Math.min(y, innerHeight - h - 8));
+    pop.style.left = x + "px"; pop.style.top = y + "px";
+  };
+  const hide = () => { pop.hidden = true; cur = null; };
+  popImg.onload = () => { if (cur && lastEv) place(lastEv); };   // 大圖尺寸出來後重新對位
+  $("tbody").addEventListener("mouseover", (e) => {
+    const img = e.target.closest(".thumb img");
+    if (!img || !img.naturalWidth) return;                       // 還沒載入或載入失敗就不顯示
+    if (cur !== img) {
+      cur = img;
+      popImg.src = img.src;
+      popSrc.textContent = img.parentNode.title || "";
+      pop.hidden = false;
+    }
+    place(e);
+  });
+  $("tbody").addEventListener("mousemove", (e) => { if (cur) place(e); });
+  $("tbody").addEventListener("mouseout", (e) => {
+    if (cur && !(e.relatedTarget && e.relatedTarget === cur)) hide();
+  });
+  addEventListener("scroll", hide, true);
 }
 
 function thumbFail(img) {
