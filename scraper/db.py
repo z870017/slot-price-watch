@@ -28,6 +28,7 @@ CREATE TABLE IF NOT EXISTS observations (
     raw_name  TEXT NOT NULL,
     price     INTEGER NOT NULL,
     sold_out  INTEGER NOT NULL DEFAULT 0,
+    image_url TEXT NOT NULL DEFAULT '',
     PRIMARY KEY (run_id, url)
 );
 CREATE INDEX IF NOT EXISTS idx_obs_url  ON observations(url);
@@ -50,7 +51,17 @@ def connect(path: str = DB_PATH) -> sqlite3.Connection:
     conn = sqlite3.connect(path)
     conn.row_factory = sqlite3.Row
     conn.executescript(SCHEMA)
+    _migrate(conn)
     return conn
+
+
+def _migrate(conn: sqlite3.Connection) -> None:
+    """舊資料庫補欄位。CREATE TABLE IF NOT EXISTS 不會幫已存在的表加新欄位。"""
+    cols = {r["name"] for r in conn.execute("PRAGMA table_info(observations)")}
+    if "image_url" not in cols:
+        # 商品圖片網址（2026-12-15 加）：舊資料沒有，留空字串，網頁顯示預設圖示
+        conn.execute("ALTER TABLE observations ADD COLUMN image_url TEXT NOT NULL DEFAULT ''")
+        conn.commit()
 
 
 def now() -> str:
@@ -74,9 +85,10 @@ def finish_run(conn: sqlite3.Connection, run_id: int, note: str = "") -> None:
 
 def save_observations(conn: sqlite3.Connection, run_id: int, rows: list) -> None:
     conn.executemany(
-        "INSERT OR REPLACE INTO observations (run_id, site, url, raw_name, price, sold_out)"
-        " VALUES (?, ?, ?, ?, ?, ?)",
-        [(run_id, r["site"], r["url"], r["raw_name"], r["price"], int(r["sold_out"])) for r in rows],
+        "INSERT OR REPLACE INTO observations (run_id, site, url, raw_name, price, sold_out, image_url)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?)",
+        [(run_id, r["site"], r["url"], r["raw_name"], r["price"], int(r["sold_out"]),
+          r.get("image_url") or "") for r in rows],
     )
     conn.commit()
 
@@ -185,6 +197,7 @@ def load_site_fallback(conn: sqlite3.Connection, site_key: str, before_run_id: i
         {
             "site": r["site"], "site_name": r["site"], "url": r["url"],
             "raw_name": r["raw_name"], "price": r["price"], "sold_out": bool(r["sold_out"]),
+            "image_url": r["image_url"] or "",
         }
         for r in rows
     ], row["ts"]
@@ -224,6 +237,7 @@ def load_observations(conn: sqlite3.Connection, run_id: int) -> list:
         {
             "site": r["site"], "site_name": r["site"], "url": r["url"],
             "raw_name": r["raw_name"], "price": r["price"], "sold_out": bool(r["sold_out"]),
+            "image_url": r["image_url"] or "",
         }
         for r in rows
     ]

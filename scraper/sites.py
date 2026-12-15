@@ -45,6 +45,9 @@ PAGE_SCHEME_CANDIDATES = {
 
 LIST_HTML_RE = re.compile(r"/list\.html$", re.I)
 
+# 同一家店有這麼多件商品用同一張圖，就當成店家 logo／共用圖，不當機台照
+SHARED_IMAGE_LIMIT = 10
+
 
 def _with_param(url: str, key: str, value) -> str:
     parts = urlparse(url)
@@ -298,6 +301,9 @@ class SiteScraper:
                     continue
                 detail = parse.parse_detail_page(html, item["url"])
                 if detail["price"]:
+                    # 列表頁已經拿到的圖片優先，列表頁沒有才用明細頁的
+                    if item.get("image"):
+                        detail["image"] = item["image"]
                     item.update(detail)
 
         rows = []
@@ -315,7 +321,22 @@ class SiteScraper:
                 "raw_name": item["name"],
                 "price": item["price"],
                 "sold_out": bool(item["sold_out"]),
+                "image_url": item.get("image", ""),
             })
+        # 同一張圖被同一家店很多件商品共用 → 是店家 logo／共用圖，不是機台照。
+        # 同機種不同顏色共用一張照片最多約 5 件，門檻抓寬一點。
+        shared = {}
+        for r in rows:
+            if r["image_url"]:
+                shared[r["image_url"]] = shared.get(r["image_url"], 0) + 1
+        for r in rows:
+            if shared.get(r["image_url"], 0) >= SHARED_IMAGE_LIMIT:
+                r["image_url"] = ""
+        common = [u for u, n in shared.items() if n >= SHARED_IMAGE_LIMIT]
+        if common:
+            log.info("[%s] %d 張圖被很多商品共用、視為店家共用圖不採用：%s",
+                     self.site.key, len(common), "、".join(common[:3]))
+
         if skipped_non_machine:
             log.info("[%s] 濾掉 %d 筆非機台項目（配件／服務／版面文案）",
                      self.site.key, skipped_non_machine)

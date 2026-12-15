@@ -270,16 +270,93 @@ def parse_list_page(html: str, page_url: str, kind: str):
             name = _extract_name(container, anchors)
             score = (1 if price else 0) * 2 + (1 if name else 0)
             if best is None or score > best[0]:
-                best = (score, name, price, text)
-        _, name, price, text = best
+                best = (score, name, price, text, a, container)
+        _, name, price, text, best_anchor, container = best
         results.append({
             "url": url,
             "name": name or "",
             "price": price,
             "sold_out": is_sold_out(text),
             "needs_detail": price is None or not name,
+            "image": _extract_image(container, anchors, page_url,
+                                    _card_scope(best_anchor, raw_hrefs)),
         })
     return results
+
+
+# 圖片延遲載入時，真正的網址放在這些屬性，src 只是一張佔位小圖
+IMG_ATTRS = ("data-src", "data-original", "data-lazy-src", "data-lazy", "src")
+SRCSET_ATTRS = ("data-srcset", "srcset")
+# 商品卡片裡除了商品照，常有「NEW」「SOLD OUT」「送料無料」之類的小圖示
+# 只比對檔名，而且只放不會出現在機種名裡的字（star、mark 之類會誤傷「〇〇STAR」這種機台）
+# 前後要是檔名的分隔（_ - . 或開頭），否則「arktechnico_」會被當成 ico_
+ICON_HINTS = re.compile(r"(?:^|[_\-.])(icon|ico|badge|soldout|sold|spacer|blank|loading|noimage|"
+                        r"no_image|nophoto|btn|button|souryou|soryo|souryo|"
+                        r"ribbon|logo|ogp|side|banner|bnr)(?=$|[_\-.0-9])", re.I)
+# 不放 new、tag、sale、free：實測這兩站有幾十台機台照就叫 new_pulsar、kinniku_tag
+
+
+def _img_url(img, base_url: str) -> str:
+    for attr in IMG_ATTRS:
+        val = (img.get(attr) or "").strip()
+        if val and not val.startswith("data:"):
+            return urljoin(base_url, val)
+    # 只有 srcset 的寫法：「a.jpg 1x, b.jpg 2x」取第一個
+    for attr in SRCSET_ATTRS:
+        val = (img.get(attr) or "").strip()
+        first = val.split(",")[0].strip().split(" ")[0] if val else ""
+        if first and not first.startswith("data:"):
+            return urljoin(base_url, first)
+    return ""
+
+
+def _looks_like_icon(img, url: str) -> bool:
+    for attr in ("width", "height"):
+        val = str(img.get(attr) or "").strip().rstrip("px")
+        if val.isdigit() and int(val) < 50:
+            return True
+    return bool(ICON_HINTS.search(url.rsplit("/", 1)[-1]))
+
+
+def _card_scope(anchor, item_hrefs):
+    """找圖片用的範圍：往上走到「還只包住這一個商品」的最大容器。
+
+    跟 _minimal_container 不同，這裡找到價格不停下來 ——
+    有些版型照片和價格分在卡片裡兩個並排的區塊，在價格那塊停下就看不到照片。
+    """
+    node = best = anchor
+    for _ in range(8):
+        node = node.parent
+        if node is None or node.name in ("body", "html"):
+            break
+        distinct = {
+            a["href"].split("#")[0]
+            for a in node.select("a[href]")
+            if a.get("href") and a["href"].split("#")[0] in item_hrefs
+        }
+        if len(distinct) > 1:
+            break
+        best = node
+    return best
+
+
+def _extract_image(container, anchors, base_url: str, scope=None) -> str:
+    """商品照片網址：先看商品連結裡面的圖（商品卡片的照片幾乎都包在連結裡），
+    再看卡片容器裡其他的圖。小圖示、佔位圖跳過。拿不到就回空字串。
+
+    圖片網址就在已經抓下來的列表頁裡，不會為了圖片多送任何請求。
+    """
+    candidates = []
+    for a in anchors:
+        candidates.extend(a.find_all("img"))
+    for box in (container, scope):
+        if box is not None:
+            candidates.extend(img for img in box.find_all("img") if img not in candidates)
+    for img in candidates:
+        url = _img_url(img, base_url)
+        if url and url.startswith("http") and not _looks_like_icon(img, url):
+            return url
+    return ""
 
 
 def _extract_name(container, anchors):
@@ -327,9 +404,18 @@ def parse_detail_page(html: str, url: str):
             scope_text = body_text[max(0, idx - 400): idx + 100]
             break
 
+    image = ""
+    og_img = soup.find("meta", property="og:image")
+    if og_img and og_img.get("content"):
+        image = urljoin(url, og_img["content"].strip())
+        # 很多店的 og:image 是整站共用的 logo（A-SLOT 就是 ogp_a_slot.png），不是商品照
+        if ICON_HINTS.search(image.split("?")[0].rsplit("/", 1)[-1]):
+            image = ""
+
     return {
         "url": url,
         "name": name,
+        "image": image,
         "price": parse_price(scope_text) or parse_price(body_text),
         "sold_out": is_sold_out(body_text[:3000]),
         "needs_detail": False,

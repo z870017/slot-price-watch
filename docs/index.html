@@ -82,7 +82,22 @@
   th:hover{color:var(--accent)}
   tr:last-child td{border-bottom:none}
   tbody tr:hover{background:var(--accent-soft)}
-  td.name{white-space:normal;min-width:230px;max-width:360px;font-weight:500}
+  td.name{white-space:normal;min-width:270px;max-width:400px;font-weight:500}
+  /* 機台小圖：圖片直接用店家網址（不存進 repo），沒圖或載入失敗就顯示灰色機台圖示，
+     格子大小固定，有沒有圖都不會讓列高忽大忽小 */
+  .nm{display:flex;gap:10px;align-items:center}
+  .nmt{min-width:0}
+  .thumb{flex:0 0 auto;width:46px;height:60px;border-radius:7px;border:1px solid var(--line);
+    background:var(--bg);display:flex;align-items:center;justify-content:center;overflow:hidden}
+  a.thumb:hover{border-color:var(--accent)}
+  .thumb img{width:100%;height:100%;object-fit:contain;display:block}
+  .thumb svg{width:26px;height:26px;color:var(--ink3);opacity:.55}
+  /* 滑鼠移到小圖上：旁邊跳出完整大圖（同一個圖片檔，已經下載過，不會多抓） */
+  #imgPop{position:fixed;z-index:50;pointer-events:none;background:var(--card);
+    border:1px solid var(--line);border-radius:10px;padding:6px;
+    box-shadow:0 10px 30px rgba(0,0,0,.22)}
+  #imgPop img{display:block;max-width:min(380px,60vw);max-height:min(520px,80vh);border-radius:6px}
+  #imgPop .src{font-size:11.5px;color:var(--ink3);text-align:center;margin-top:4px}
   td.num{text-align:right;font-variant-numeric:tabular-nums}
   .twd{color:var(--ink3);font-size:11.5px;display:block}
   a{color:var(--accent);text-decoration:none}
@@ -126,7 +141,10 @@
     .wrap{padding:20px 12px 60px}
     h1{font-size:19px}
     td.name{position:sticky;left:0;background:var(--card);z-index:2;
-      box-shadow:1px 0 0 var(--line);min-width:140px;max-width:170px}
+      box-shadow:1px 0 0 var(--line);min-width:170px;max-width:200px}
+    .nm{gap:7px}
+    .thumb{width:36px;height:48px;border-radius:6px}
+    .thumb svg{width:20px;height:20px}
     thead th:first-child{position:sticky;left:0;background:var(--bg);z-index:3}
     tbody tr:hover td.name{background:var(--accent-soft)}
   }
@@ -181,9 +199,12 @@
 <footer>
   資料來自各店家公開商品頁，每天自動更新兩次（台灣時間 07:00 / 19:00）。<br>
   價格為店家標價，不含運費與配件差異，下單前請點連結回原站確認。<br>
+  機台圖片直接由各店家網站顯示，點圖片可開啟該店商品頁。<br>
   <span id="adminEntry" class="adminlink" title="管理者設定">·</span>
 </footer>
 </div>
+
+<div id="imgPop" hidden><img alt="" referrerpolicy="no-referrer"><div class="src"></div></div>
 
 <dialog id="dlg">
   <h3>連線設定</h3>
@@ -379,8 +400,8 @@ function renderRows() {
         + `<span class="twd">${twd(v.price)}</span></td>`;
     }).join("");
     return `<tr>
-      <td class="name">${escapeHtml(r.name)}${r.spec ? `<span class="pill">${r.spec}</span>` : ""}
-        ${r.maker ? `<span class="twd">${escapeHtml(r.maker)}</span>` : ""}</td>
+      <td class="name"><div class="nm">${thumbHtml(r)}<div class="nmt">${escapeHtml(r.name)}${r.spec ? `<span class="pill">${r.spec}</span>` : ""}
+        ${r.maker ? `<span class="twd">${escapeHtml(r.maker)}</span>` : ""}</div></div></td>
       <td class="num">${r.site_count}</td>
       ${cells}
       <td class="num ${r.spread > 0 ? "spread" : "muted"}">${r.spread ? yen(r.spread) : "—"}
@@ -390,6 +411,67 @@ function renderRows() {
       <td class="num muted">${r.souba && r.souba.weeks != null ? r.souba.weeks : "—"}</td>
     </tr>`;
   }).join("");
+}
+
+/* ---------- 機台小圖 ---------- */
+const NO_IMG_ICON = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"
+  stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="2.5" width="14" height="19" rx="2"/>
+  <rect x="6.5" y="6" width="9" height="5" rx="1"/><path d="M9.5 6v5M12.5 6v5"/><path d="M7 15h3M7 18h8"/>
+  <path d="M18 7h1.5v4H18"/></svg>`;
+
+function siteName(key) {
+  return (DATA.sites.find(s => s.key === key) || {}).name || key;
+}
+
+/* 點圖開那家店的商品頁；滑過去寫圖片來源。
+   referrerpolicy=no-referrer：不告訴店家「是從哪個網站連過來的」，
+   有些店的防盜連只擋「從別的網站連來」的請求，空白來源反而會放行。 */
+function thumbHtml(r) {
+  const im = r.image;
+  const okUrl = (u) => /^https?:\/\//i.test(u || "");
+  if (!im || !okUrl(im.src) || !okUrl(im.url)) return `<span class="thumb" title="沒有圖片">${NO_IMG_ICON}</span>`;
+  return `<a class="thumb" href="${escapeHtml(im.url)}" target="_blank" rel="noopener"`
+    + ` title="圖片來源：${escapeHtml(siteName(im.site))}">`
+    + `<img src="${escapeHtml(im.src)}" alt="" loading="lazy" decoding="async"`
+    + ` referrerpolicy="no-referrer" onerror="thumbFail(this)"></a>`;
+}
+
+/* 大圖預覽：只在有滑鼠的裝置上啟用（手機沒有「移上去」，點小圖照舊開商品頁） */
+if (matchMedia("(hover: hover)").matches) {
+  const pop = $("imgPop"), popImg = pop.querySelector("img"), popSrc = pop.querySelector(".src");
+  let cur = null, lastEv = null;
+  const place = (e) => {
+    lastEv = e;
+    const gap = 16, w = pop.offsetWidth, h = pop.offsetHeight;
+    let x = e.clientX + gap, y = e.clientY - h / 2;
+    if (x + w > innerWidth - 8) x = e.clientX - gap - w;          // 右邊放不下就放左邊
+    y = Math.max(8, Math.min(y, innerHeight - h - 8));
+    pop.style.left = x + "px"; pop.style.top = y + "px";
+  };
+  const hide = () => { pop.hidden = true; cur = null; };
+  popImg.onload = () => { if (cur && lastEv) place(lastEv); };   // 大圖尺寸出來後重新對位
+  $("tbody").addEventListener("mouseover", (e) => {
+    const img = e.target.closest(".thumb img");
+    if (!img || !img.naturalWidth) return;                       // 還沒載入或載入失敗就不顯示
+    if (cur !== img) {
+      cur = img;
+      popImg.src = img.src;
+      popSrc.textContent = img.parentNode.title || "";
+      pop.hidden = false;
+    }
+    place(e);
+  });
+  $("tbody").addEventListener("mousemove", (e) => { if (cur) place(e); });
+  $("tbody").addEventListener("mouseout", (e) => {
+    if (cur && !(e.relatedTarget && e.relatedTarget === cur)) hide();
+  });
+  addEventListener("scroll", hide, true);
+}
+
+function thumbFail(img) {
+  const box = img.parentNode;
+  box.title = "圖片載入失敗";
+  box.innerHTML = NO_IMG_ICON;
 }
 
 /* 行情漲跌：紅漲藍跌，來自中古機相場.com 的業者行情，
