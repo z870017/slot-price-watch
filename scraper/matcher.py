@@ -198,6 +198,24 @@ def display_kind(group: dict):
     return SPEC_TO_KIND.get(group.get("spec"))
 
 
+def _pick_image(members: list, by_site: dict, site_keys: list):
+    """這一台機種的代表圖片。依站的順序（ホームスロット → A-SLOT → イニシャルP），
+    先用該站比價那一筆的圖，沒有就用同站其他筆（例如售完的那筆）的圖。
+    回傳 {"src", "site", "url"}，url 是點圖片要開的商品頁；整群都沒圖回 None。"""
+    for key in site_keys:
+        shown = by_site.get(key)
+        same_site = [m for m in members if m["site"] == key and m.get("image_url")]
+        if shown:
+            hit = next((m for m in same_site if m["url"] == shown["url"]), None)
+            if hit:
+                return {"src": hit["image_url"], "site": key, "url": hit["url"]}
+        if same_site:
+            m = same_site[0]
+            return {"src": m["image_url"], "site": key,
+                    "url": shown["url"] if shown else m["url"]}
+    return None
+
+
 def summarize(groups: dict, site_keys: list) -> list:
     """把群組整理成前端要的比價列。"""
     out = []
@@ -248,6 +266,7 @@ def summarize(groups: dict, site_keys: list) -> list:
                 (kv for kv in by_site.items() if not kv[1]["outlier"]),
                 key=lambda kv: kv[1]["price"], default=min(by_site.items(), key=lambda kv: kv[1]["price"]))[0],
             "sites": {k: by_site.get(k) for k in site_keys},
+            "image": _pick_image(group["members"], by_site, site_keys),
         })
 
     # 可比價（多站都有）且價差大的排前面 —— 這就是客戶真正想看的東西
